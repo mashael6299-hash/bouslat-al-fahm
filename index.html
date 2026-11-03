@@ -43,6 +43,13 @@ table{width:100%;border-collapse:collapse}th,td{padding:13px;border-bottom:1px s
 .chart-label{font-size:13px;margin-top:8px}
 @media print{.no-print,header,.tabs,.footer{display:none!important}.panel{box-shadow:none!important;border:0!important}.container{max-width:none;margin:0}.chart-wrap{break-inside:avoid}}
 .trash-question{position:absolute;left:18px;top:18px;width:46px;height:46px;padding:0;border-radius:12px;background:#fff0f0;color:#d9534f;border:1px solid #f0caca;font-size:23px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.2s;box-shadow:0 2px 8px #0000000d}.trash-question:hover{background:#ffe1e1;transform:scale(1.06)}.trash-question:active{transform:scale(.95)}
+
+.question-image-wrap{margin:12px 0;text-align:center}
+.question-image{display:block;max-width:min(100%,560px);max-height:330px;width:auto;height:auto;object-fit:contain;margin:8px auto;border:1px solid #e8e1f0;border-radius:12px;background:#fff;padding:5px}
+.image-upload-note{display:block;color:#777;font-size:12px;margin-top:6px;line-height:1.6}
+.image-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;padding:10px;border:1px dashed #cfc2df;border-radius:12px;background:#fbf9fe}
+.image-preview img{max-width:220px;max-height:150px;object-fit:contain;border-radius:8px;background:#fff}
+.bank-question-image{max-width:190px;max-height:125px;object-fit:contain;display:block;margin:8px 0;border:1px solid #eee;border-radius:8px;background:#fff;padding:4px}
 </style>
 <style>
 .reading-builder{border:2px solid #e8def5;border-radius:20px;padding:20px;background:#fcfaff;margin:20px 0}
@@ -194,6 +201,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:13px;border-bottom:1px s
 <div id="standardCreator" style="display:none">
 <div class="form-grid">
 <div class="full"><label>السؤال</label><textarea id="newQuestion" class="input" rows="3" placeholder="اكتبي السؤال هنا"></textarea></div>
+<div class="full"><label>صورة مرفقة مع السؤال (اختياري)</label><input id="newQuestionImage" type="file" class="input" accept="image/png,image/jpeg,image/webp" onchange="previewQuestionImage(this,'newQuestionImagePreview')"><small class="image-upload-note">يمكن إرفاق صورة بصيغة JPG أو PNG أو WebP، بحد أقصى 5 ميجابايت.</small><div id="newQuestionImagePreview"></div></div>
 <div><input id="o1" class="input" placeholder="الخيار الأول"></div>
 <div><input id="o2" class="input" placeholder="الخيار الثاني"></div>
 <div><input id="o3" class="input" placeholder="الخيار الثالث"></div>
@@ -514,6 +522,66 @@ async function loginTeacher(){
 async function logoutTeacher(){
   await supabaseClient.auth.signOut(); cloudProfile=null; cloudReady=false; show('home');
 }
+function previewQuestionImage(input, previewId){
+  const preview=document.getElementById(previewId);
+  if(!preview||!input)return;
+  if(input.dataset.previewUrl){URL.revokeObjectURL(input.dataset.previewUrl);delete input.dataset.previewUrl;}
+  preview.innerHTML='';
+  const file=input.files&&input.files[0];
+  if(!file)return;
+  const allowed=['image/jpeg','image/png','image/webp'];
+  if(!allowed.includes(file.type)){
+    input.value='';
+    alert('نوع الصورة غير مدعوم. استخدمي JPG أو PNG أو WebP.');
+    return;
+  }
+  if(file.size>5*1024*1024){
+    input.value='';
+    alert('حجم الصورة أكبر من 5 ميجابايت. اختاري صورة أصغر.');
+    return;
+  }
+  const url=URL.createObjectURL(file);
+  input.dataset.previewUrl=url;
+  preview.innerHTML=`<div class="image-preview"><img src="${url}" alt="معاينة صورة السؤال"><button type="button" class="secondary" onclick="clearQuestionImage('${input.id}','${previewId}')">إزالة الصورة</button></div>`;
+}
+function clearQuestionImage(inputId,previewId){
+  const input=document.getElementById(inputId);
+  const preview=document.getElementById(previewId);
+  if(input){
+    if(input.dataset.previewUrl){URL.revokeObjectURL(input.dataset.previewUrl);delete input.dataset.previewUrl;}
+    input.value='';
+  }
+  if(preview)preview.innerHTML='';
+}
+async function uploadQuestionImage(file){
+  if(!file)return null;
+  const allowed=['image/jpeg','image/png','image/webp'];
+  if(!allowed.includes(file.type))throw new Error('نوع الصورة غير مدعوم. استخدمي JPG أو PNG أو WebP.');
+  if(file.size>5*1024*1024)throw new Error('حجم الصورة أكبر من 5 ميجابايت.');
+  if(!cloudReady||!cloudProfile?.id)throw new Error('يجب الدخول بحساب المعلمة وتهيئة مساحة الصور أولاً.');
+  const ext=file.type==='image/png'?'png':(file.type==='image/webp'?'webp':'jpg');
+  const filePath=`${cloudProfile.id}/${Date.now()}_${Math.random().toString(36).slice(2,9)}.${ext}`;
+  const {error}=await supabaseClient.storage.from('question-images').upload(filePath,file,{
+    cacheControl:'3600',upsert:false,contentType:file.type
+  });
+  if(error)throw new Error(error.message||'تعذر رفع الصورة إلى مساحة التخزين.');
+  const {data}=supabaseClient.storage.from('question-images').getPublicUrl(filePath);
+  if(!data?.publicUrl)throw new Error('تم رفع الصورة لكن تعذر إنشاء رابط عرضها.');
+  return data.publicUrl;
+}
+function safeQuestionImageUrl(value){
+  try{
+    const u=new URL(String(value||''));
+    const base=new URL(SUPABASE_URL);
+    if(u.protocol!=='https:'||u.origin!==base.origin||!u.pathname.startsWith('/storage/v1/object/public/question-images/'))return '';
+    return u.href;
+  }catch(e){return '';}
+}
+function questionImageMarkup(q){
+  const url=safeQuestionImageUrl(q?.image_url);
+  return url?`<div class="question-image-wrap"><img class="question-image" src="${escapeHtml(url)}" alt="صورة توضيحية للسؤال" loading="lazy"></div>`:'';
+}
+
 async function loadCloudQuestions(){
   try{
     let query=supabaseClient.from('questions').select('*').order('created_at',{ascending:false});
@@ -531,7 +599,7 @@ function mapCloudQuestion(x){
   const options=Array.isArray(x.options)?x.options:(Array.isArray(x.o)?x.o:[x.option_a,x.option_b,x.option_c,x.option_d].map(v=>String(v??'')));
   const letterMap={A:0,B:1,C:2,D:3};
   const answerIndex=Number.isInteger(Number(x.correct_index))?Number(x.correct_index):(letterMap[String(x.correct_answer||'').trim().toUpperCase()]??0);
-  return {id:x.id,subject,subject_id:x.subject_id||null,skill:x.skill||x.domain||x.domain_name||domainNameById(x.domain_id)||x.domain_id,q:x.question_text||x.question||x.q,o:options,a:answerIndex,difficulty:x.difficulty||'متوسط',trainingType:(x.training_type==='قطعة وأسئلة'||x.training_type==='passage')?'passage':'independent',passage:x.passage||null,created_by:x.created_by,is_published:x.is_published??x.published??false};
+  return {id:x.id,subject,subject_id:x.subject_id||null,skill:x.skill||x.domain||x.domain_name||domainNameById(x.domain_id)||x.domain_id,q:x.question_text||x.question||x.q,o:options,a:answerIndex,difficulty:x.difficulty||'متوسط',trainingType:(x.training_type==='قطعة وأسئلة'||x.training_type==='passage')?'passage':'independent',passage:x.passage||null,image_url:x.image_url||null,created_by:x.created_by,is_published:x.is_published??x.published??false};
 }
 function currentTeacherSubject(){
   if(cloudProfile?.role!=='teacher') return null;
@@ -587,6 +655,7 @@ async function insertCloudQuestion(q){
     training_type:(q.trainingType==='passage'?'قطعة وأسئلة':'أسئلة مستقلة')
   };
   if(q.passage) payload.passage=q.passage;
+  if(q.image_url) payload.image_url=q.image_url;
   const {data,error}=await supabaseClient.from('questions').insert(payload).select('*').single();
   if(error){
     console.warn('insert question:',error,payload);
@@ -598,6 +667,7 @@ async function insertCloudQuestion(q){
   q.created_by=cloudProfile.id;
   q.subject_id=data.subject_id||payload.subject_id;
   q.is_published=data.is_published??false;
+  q.image_url=data.image_url||q.image_url||null;
   return true;
 }
 async function deleteCloudQuestion(id){
@@ -657,12 +727,13 @@ document.getElementById('questionArea').innerHTML=`
 <div class="question-card">
 <div class="question-number">السؤال ${currentIndex+1} من ${currentQuiz.length}</div>
 <div style="color:#777;font-size:13px;margin-bottom:10px">المجال: ${q.skill} · الصعوبة: ${q.difficulty||'متوسط'}</div>
-<div class="qtext">${q.q}</div>
-${q.o.map((o,i)=>`<button class="option" onclick="answer(${i},this)">${o}</button>`).join('')}
+<div class="qtext">${escapeHtml(q.q||'')}</div>
+${questionImageMarkup(q)}
+${q.o.map((o,i)=>`<button class="option" onclick="answer(${i},this)">${escapeHtml(o||'')}</button>`).join('')}
 </div>
 </div></div>`;
 }else{
-document.getElementById('questionArea').innerHTML=`<div style="color:#8b7b99">السؤال ${currentIndex+1} من ${currentQuiz.length} · المجال: ${q.skill}</div><div class="qtext">${q.q}</div>${q.o.map((o,i)=>`<button class="option" onclick="answer(${i},this)">${o}</button>`).join('')}`;
+document.getElementById('questionArea').innerHTML=`<div style="color:#8b7b99">السؤال ${currentIndex+1} من ${currentQuiz.length} · المجال: ${escapeHtml(q.skill||'')}</div><div class="qtext">${escapeHtml(q.q||'')}</div>${questionImageMarkup(q)}${q.o.map((o,i)=>`<button class="option" onclick="answer(${i},this)">${escapeHtml(o||'')}</button>`).join('')}`;
 }}
 function escapeHtml(text){
 return text.replace(/[&<>"']/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]});
@@ -1110,6 +1181,7 @@ document.getElementById('readingQuestionsBuilder').insertAdjacentHTML('beforeend
 <h4>السؤال ${id}</h4>
 <select class="input rq-domain"><option value="">اختاري مجال السؤال</option>${options}</select>
 <textarea class="input rq-text" rows="2" placeholder="اكتبي السؤال هنا"></textarea>
+<div style="margin:10px 0"><label>صورة السؤال (اختياري)</label><input id="rq${id}Image" type="file" class="input rq-image" accept="image/png,image/jpeg,image/webp" onchange="previewQuestionImage(this,'rq${id}ImagePreview')"><small class="image-upload-note">JPG أو PNG أو WebP — حتى 5 ميجابايت.</small><div id="rq${id}ImagePreview"></div></div>
 <div class="form-grid">
 <input class="input rq-o1" placeholder="الخيار الأول">
 <input class="input rq-o2" placeholder="الخيار الثاني">
@@ -1132,9 +1204,17 @@ let q=b.querySelector('.rq-text').value.trim();
 let o=[...b.querySelectorAll('.rq-o1,.rq-o2,.rq-o3,.rq-o4')].map(x=>x.value.trim());
 let a=+b.querySelector('.rq-correct').value;
 if(!domain||!q||o.some(x=>!x)){alert('أكملي بيانات جميع الأسئلة.');return}
-created.push({id:Date.now()+created.length,subject:'reading',trainingType:'passage',skill:domain,difficulty:document.getElementById('newDifficulty').value,q,o,a,passage,trainingId:'reading-'+Date.now()});
+const imageFile=b.querySelector('.rq-image')?.files?.[0]||null;
+created.push({id:Date.now()+created.length,subject:'reading',trainingType:'passage',skill:domain,difficulty:document.getElementById('newDifficulty').value,q,o,a,passage,trainingId:'reading-'+Date.now(),imageFile});
 }
-for(const item of created){ if(cloudReady){ const ok=await insertCloudQuestion(item); if(!ok){alert('تعذر حفظ أحد أسئلة قطعة القراءة في قاعدة البيانات.');return} } }
+for(const item of created){
+  if(item.imageFile){
+    try{item.image_url=await uploadQuestionImage(item.imageFile);}
+    catch(e){alert('تعذر رفع صورة أحد الأسئلة: '+(e.message||'خطأ غير معروف'));return;}
+  }
+  delete item.imageFile;
+  if(cloudReady){ const ok=await insertCloudQuestion(item); if(!ok){alert('تعذر حفظ أحد أسئلة قطعة القراءة في قاعدة البيانات.');return} }
+}
 questions.push(...created);
 localStorage.setItem('bf_questions',JSON.stringify(questions));
 document.getElementById('readingSaveMsg').innerHTML='<div class="notice">✅ تم حفظ قطعة القراءة وجميع أسئلتها بنجاح.</div>';
@@ -1145,7 +1225,12 @@ renderBank();
 }
 async function addQuestion(){
 if(cloudProfile?.role==='teacher'){const locked=currentTeacherSubject();if(locked&&document.getElementById('newSubject').value!==locked){alert('لا يمكنك إنشاء سؤال إلا في مادتك المحددة.');return}}
-let q=document.getElementById('newQuestion').value.trim(),o=[1,2,3,4].map(i=>document.getElementById('o'+i).value.trim()),a=+document.getElementById('correct').value;if(!q||o.some(x=>!x)){alert('أكملي السؤال والخيارات الأربعة.');return}const item={id:Date.now(),subject:document.getElementById('newSubject').value,trainingType:document.getElementById('trainingType')?.value||'independent',skill:document.getElementById('newSkill').value,difficulty:document.getElementById('newDifficulty').value,q,o,a};if(cloudReady){const ok=await insertCloudQuestion(item);if(!ok){alert('تعذر حفظ السؤال في قاعدة البيانات. لم يتم الحفظ محليًا لتجنب اختلاف البيانات.');return}}questions.push(item);localStorage.setItem('bf_questions',JSON.stringify(questions));document.getElementById('saveMsg').innerHTML='<div class="notice">✅ تم حفظ السؤال بنجاح.</div>';document.getElementById('newQuestion').value='';o.forEach((_,i)=>document.getElementById('o'+(i+1)).value='');renderTeacher()}
+let q=document.getElementById('newQuestion').value.trim(),o=[1,2,3,4].map(i=>document.getElementById('o'+i).value.trim()),a=+document.getElementById('correct').value;if(!q||o.some(x=>!x)){alert('أكملي السؤال والخيارات الأربعة.');return}
+const imageFile=document.getElementById('newQuestionImage')?.files?.[0]||null;
+const item={id:Date.now(),subject:document.getElementById('newSubject').value,trainingType:document.getElementById('trainingType')?.value||'independent',skill:document.getElementById('newSkill').value,difficulty:document.getElementById('newDifficulty').value,q,o,a};
+if(imageFile){try{item.image_url=await uploadQuestionImage(imageFile);}catch(e){alert('تعذر رفع الصورة: '+(e.message||'خطأ غير معروف'));return}}
+if(cloudReady){const ok=await insertCloudQuestion(item);if(!ok){alert('تعذر حفظ السؤال في قاعدة البيانات. لم يتم الحفظ محليًا لتجنب اختلاف البيانات.');return}}
+questions.push(item);localStorage.setItem('bf_questions',JSON.stringify(questions));document.getElementById('saveMsg').innerHTML='<div class="notice">✅ تم حفظ السؤال بنجاح.</div>';document.getElementById('newQuestion').value='';o.forEach((_,i)=>document.getElementById('o'+(i+1)).value='');clearQuestionImage('newQuestionImage','newQuestionImagePreview');renderTeacher()}
 async function deleteQuestionById(id){
   const questionId=String(id);
   const before=questions.length;
@@ -1175,7 +1260,9 @@ function renderBank(){
       + '<button type="button" class="trash-question" title="حذف السؤال" aria-label="حذف السؤال" data-question-id="'+String(q.id)+'">🗑️</button>'
       + '<b>'+(i+1)+'. '+(names[q.subject]||q.subject)+'</b> · <span style="color:#777">'+typeLabel+' · المجال: <strong>'+(q.skill||'غير محدد')+'</strong> · الصعوبة: '+(q.difficulty||'متوسط')+'</span>'
       + (q.passage?'<div class="notice">📖 قطعة مرتبطة بهذا السؤال</div>':'')
-      + '<p>'+(q.q||'')+'</p><small>الإجابة الصحيحة: '+answer+'</small>'
+      + '<p>'+(escapeHtml(q.q||''))+'</p>'
+      + (safeQuestionImageUrl(q.image_url)?'<img class="bank-question-image" src="'+escapeHtml(safeQuestionImageUrl(q.image_url))+'" alt="صورة السؤال">':'')
+      + '<small>الإجابة الصحيحة: '+escapeHtml(answer)+'</small>'
       + '</div>';
   }).join('');
 
