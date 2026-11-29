@@ -57,9 +57,9 @@ table{width:100%;border-collapse:collapse}th,td{padding:13px;border-bottom:1px s
   border:2px solid #7657c8!important;
   box-shadow:0 0 0 2px #7657c81a;
 }
-.quiz-submit-wrap{display:flex;flex-direction:column;gap:10px;margin:22px 0 8px}
-.quiz-submit-btn{width:100%;max-width:320px;align-self:center;background:linear-gradient(135deg,#7657c8,#9b75d6)!important;color:#fff!important;font-weight:800;min-height:48px}
-.quiz-submit-btn:disabled{opacity:.58;cursor:not-allowed}
+.quiz-submit-wrap{display:flex;flex-direction:column;align-items:center;gap:12px;margin:24px auto 10px;padding:14px 12px;border:2px solid #e6dcf4;border-radius:16px;background:#fbf9ff;width:100%;max-width:520px;min-height:78px}
+.quiz-submit-btn{display:block!important;visibility:visible!important;opacity:1;width:100%;max-width:340px;align-self:center;background:linear-gradient(135deg,#7657c8,#9b75d6)!important;color:#fff!important;font-weight:800;font-size:17px;min-height:54px;border-radius:14px;box-shadow:0 4px 12px #7657c844}
+.quiz-submit-btn:disabled{opacity:.72;cursor:not-allowed}
 .quiz-answer-feedback{min-height:28px;text-align:center;font-weight:700;line-height:1.8}
 .quiz-answer-feedback.good{color:#198754}
 .quiz-answer-feedback.bad{color:#b42318}
@@ -115,7 +115,11 @@ table{width:100%;border-collapse:collapse}th,td{padding:13px;border-bottom:1px s
 </section>
 
 <section id="quiz" class="screen">
-<div class="panel question"><button class="secondary" onclick="show('student')">← العودة</button><h2 id="quizTitle"></h2><div class="notice" id="quizHint"></div><div id="questionArea"></div></div>
+<div class="panel question"><button class="secondary" onclick="show('student')">← العودة</button><h2 id="quizTitle"></h2><div class="notice" id="quizHint"></div><div id="questionArea"></div>
+<div id="quizSubmitContainer" class="quiz-submit-wrap" style="display:none">
+  <button type="button" id="quizSubmitAnswer" class="quiz-submit-btn" disabled onclick="submitCurrentAnswer()">إرسال الإجابة</button>
+  <div id="quizAnswerFeedback" class="quiz-answer-feedback" role="status" aria-live="polite"></div>
+</div></div>
 </section>
 
 <section id="teacherLogin" class="screen">
@@ -3865,6 +3869,8 @@ window.logoutStudent = async function(){
   window.renderQuestion = renderQuestion = function(){
     if (advanceTimer) { clearTimeout(advanceTimer); advanceTimer = null; }
     if (!Array.isArray(currentQuiz) || currentIndex >= currentQuiz.length) {
+      const submitContainer = document.getElementById('quizSubmitContainer');
+      if (submitContainer) submitContainer.style.display = 'none';
       if (typeof window.finishQuiz === 'function') window.finishQuiz();
       return;
     }
@@ -3881,27 +3887,28 @@ window.logoutStudent = async function(){
     const options = (Array.isArray(q.o) ? q.o : []).map((option, i) =>
       `<button type="button" class="option" aria-pressed="false" onclick="answer(${i},this)">${safeText(option)}</button>`
     ).join('');
-    const submit = `
-      <div class="quiz-submit-wrap">
-        <button type="button" id="quizSubmitAnswer" class="quiz-submit-btn" disabled onclick="submitCurrentAnswer()">إرسال الإجابة</button>
-        <div id="quizAnswerFeedback" class="quiz-answer-feedback" role="status" aria-live="polite"></div>
-      </div>`;
 
     const number = `<div class="question-number">السؤال ${currentIndex + 1} من ${currentQuiz.length}</div>`;
     const meta = `<div style="color:#777;font-size:13px;margin-bottom:10px">المجال: ${safeText(q.skill || '—')} · الصعوبة: ${safeText(q.difficulty || 'متوسط')}</div>`;
     const questionText = `<div class="qtext">${safeText(q.q || '')}</div>`;
     const image = typeof questionImageMarkup === 'function' ? questionImageMarkup(q) : '';
+    const submitContainer = document.getElementById('quizSubmitContainer');
+    const submitButton = document.getElementById('quizSubmitAnswer');
+    const feedback = document.getElementById('quizAnswerFeedback');
+    if (submitContainer) submitContainer.style.display = 'flex';
+    if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'إرسال الإجابة'; }
+    if (feedback) { feedback.className = 'quiz-answer-feedback'; feedback.textContent = ''; }
 
     if (q.trainingType === 'passage' && q.passage) {
       area.innerHTML = `
         <div class="reading-layout">
           <div class="reading-passage"><div class="question-number">📖 قطعة القراءة</div>${safeText(q.passage)}</div>
           <div class="reading-questions">
-            <div class="question-card">${number}${meta}${questionText}${image}${options}${submit}</div>
+            <div class="question-card">${number}${meta}${questionText}${image}${options}</div>
           </div>
         </div>`;
     } else {
-      area.innerHTML = `<div style="color:#8b7b99;margin-bottom:8px">${number} · المجال: ${safeText(q.skill || '—')}</div>${questionText}${image}${options}${submit}`;
+      area.innerHTML = `<div style="color:#8b7b99;margin-bottom:8px">${number} · المجال: ${safeText(q.skill || '—')}</div>${questionText}${image}${options}`;
     }
   };
 
