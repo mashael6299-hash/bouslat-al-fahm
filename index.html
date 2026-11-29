@@ -50,6 +50,21 @@ table{width:100%;border-collapse:collapse}th,td{padding:13px;border-bottom:1px s
 .image-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;padding:10px;border:1px dashed #cfc2df;border-radius:12px;background:#fbf9fe}
 .image-preview img{max-width:220px;max-height:150px;object-fit:contain;border-radius:8px;background:#fff}
 .bank-question-image{max-width:190px;max-height:125px;object-fit:contain;display:block;margin:8px 0;border:1px solid #eee;border-radius:8px;background:#fff;padding:4px}
+
+/* اعتماد إجابة الطالبة قبل إظهار التصحيح */
+.option.selected{
+  background:#eee6fb!important;
+  border:2px solid #7657c8!important;
+  box-shadow:0 0 0 2px #7657c81a;
+}
+.quiz-submit-wrap{display:flex;flex-direction:column;gap:10px;margin:22px 0 8px}
+.quiz-submit-btn{width:100%;max-width:320px;align-self:center;background:linear-gradient(135deg,#7657c8,#9b75d6)!important;color:#fff!important;font-weight:800;min-height:48px}
+.quiz-submit-btn:disabled{opacity:.58;cursor:not-allowed}
+.quiz-answer-feedback{min-height:28px;text-align:center;font-weight:700;line-height:1.8}
+.quiz-answer-feedback.good{color:#198754}
+.quiz-answer-feedback.bad{color:#b42318}
+.quiz-answer-feedback.neutral{color:#7657c8}
+
 </style>
 <style>
 .reading-builder{border:2px solid #e8def5;border-radius:20px;padding:20px;background:#fcfaff;margin:20px 0}
@@ -984,7 +999,9 @@ function printBlock(el,title){
   table{width:100%;border-collapse:collapse;margin:20px 0}th,td{border:1px solid #ccc;padding:9px;text-align:right}th{background:#f2edf9}
   .chart-wrap{border:1px solid #ddd;border-radius:12px;padding:15px;margin:20px 0}.chart-bars{display:flex;align-items:flex-end;gap:18px;height:220px;padding:25px 10px 5px;border-bottom:1px solid #aaa}.chart-col{flex:1;text-align:center}.chart-bar{margin:auto;width:50px;background:#7657c8;border-radius:10px 10px 0 0;position:relative}.chart-bar span{position:absolute;top:-24px;left:0;right:0}.chart-label{font-size:12px;margin-top:6px}.stat{display:inline-block;border:1px solid #ddd;padding:12px;margin:5px;border-radius:10px}
   .no-print,button,select,label,input[type="date"]{display:none!important}
-  </style></head><body><h2>${title}</h2>${dateLine}${el.innerHTML}</body></html>`);
+  </style></head><body><h2>${title}</h2>${dateLine}${el.innerHTML}
+
+</body></html>`);
   w.document.close();w.focus();setTimeout(()=>w.print(),250);
 }
 function populateReportStudents(){
@@ -3830,6 +3847,166 @@ window.logoutStudent = async function(){
     let ok=false;
     try{ok=await priorLoadResults();}catch(e){console.warn('load standard student results:',e);}
     try{const stableOk=await window.__bfMergeStableStudentCompletions();return ok || stableOk;}catch(e){console.warn('merge stable student results:',e);return ok;}
+  };
+})();
+</script>
+
+<script>
+/* تحديث تفاعل الأسئلة: اختيار ثم إرسال، بدل إظهار النتيجة فور الضغط على البديل */
+(function(){
+  let selectedAnswerIndex = null;
+  let answerSubmitted = false;
+  let advanceTimer = null;
+
+  function safeText(value){
+    return (typeof escapeHtml === 'function') ? escapeHtml(String(value ?? '')) : String(value ?? '');
+  }
+
+  window.renderQuestion = renderQuestion = function(){
+    if (advanceTimer) { clearTimeout(advanceTimer); advanceTimer = null; }
+    if (!Array.isArray(currentQuiz) || currentIndex >= currentQuiz.length) {
+      if (typeof window.finishQuiz === 'function') window.finishQuiz();
+      return;
+    }
+
+    selectedAnswerIndex = null;
+    answerSubmitted = false;
+    window.__bfSelectedAnswerIndex = null;
+    const q = currentQuiz[currentIndex] || {};
+    const area = document.getElementById('questionArea');
+    const hint = document.getElementById('quizHint');
+    if (!area) return;
+    if (hint) hint.textContent = 'اختاري أحد البدائل، ثم اضغطي «إرسال الإجابة» لاعتمادها.';
+
+    const options = (Array.isArray(q.o) ? q.o : []).map((option, i) =>
+      `<button type="button" class="option" aria-pressed="false" onclick="answer(${i},this)">${safeText(option)}</button>`
+    ).join('');
+    const submit = `
+      <div class="quiz-submit-wrap">
+        <button type="button" id="quizSubmitAnswer" class="quiz-submit-btn" disabled onclick="submitCurrentAnswer()">إرسال الإجابة</button>
+        <div id="quizAnswerFeedback" class="quiz-answer-feedback" role="status" aria-live="polite"></div>
+      </div>`;
+
+    const number = `<div class="question-number">السؤال ${currentIndex + 1} من ${currentQuiz.length}</div>`;
+    const meta = `<div style="color:#777;font-size:13px;margin-bottom:10px">المجال: ${safeText(q.skill || '—')} · الصعوبة: ${safeText(q.difficulty || 'متوسط')}</div>`;
+    const questionText = `<div class="qtext">${safeText(q.q || '')}</div>`;
+    const image = typeof questionImageMarkup === 'function' ? questionImageMarkup(q) : '';
+
+    if (q.trainingType === 'passage' && q.passage) {
+      area.innerHTML = `
+        <div class="reading-layout">
+          <div class="reading-passage"><div class="question-number">📖 قطعة القراءة</div>${safeText(q.passage)}</div>
+          <div class="reading-questions">
+            <div class="question-card">${number}${meta}${questionText}${image}${options}${submit}</div>
+          </div>
+        </div>`;
+    } else {
+      area.innerHTML = `<div style="color:#8b7b99;margin-bottom:8px">${number} · المجال: ${safeText(q.skill || '—')}</div>${questionText}${image}${options}${submit}`;
+    }
+  };
+
+  // الضغط على البديل يحدد الاختيار فقط ولا يكشف صحة الإجابة ولا يحفظ محاولة.
+  window.answer = answer = function(index, button){
+    if (answerSubmitted || !button) return;
+    const q = currentQuiz?.[currentIndex];
+    if (!q || !Array.isArray(q.o) || index < 0 || index >= q.o.length) return;
+    selectedAnswerIndex = Number(index);
+    window.__bfSelectedAnswerIndex = selectedAnswerIndex;
+    document.querySelectorAll('#questionArea .option').forEach((el, i) => {
+      const chosen = i === selectedAnswerIndex;
+      el.classList.toggle('selected', chosen);
+      el.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+    });
+    const submitButton = document.getElementById('quizSubmitAnswer');
+    if (submitButton) submitButton.disabled = false;
+    const feedback = document.getElementById('quizAnswerFeedback');
+    if (feedback) {
+      feedback.className = 'quiz-answer-feedback neutral';
+      feedback.textContent = 'تم اختيار البديل. اضغطي «إرسال الإجابة» لتأكيده.';
+    }
+  };
+
+  // يعتمد الإجابة، ثم يعرض التصحيح وينتقل للسؤال التالي.
+  window.submitCurrentAnswer = function(){
+    if (answerSubmitted) return;
+    if (selectedAnswerIndex === null) {
+      const feedback = document.getElementById('quizAnswerFeedback');
+      if (feedback) {
+        feedback.className = 'quiz-answer-feedback bad';
+        feedback.textContent = 'اختاري إجابة أولًا.';
+      } else {
+        alert('اختاري إجابة أولًا.');
+      }
+      return;
+    }
+
+    const q = currentQuiz?.[currentIndex];
+    if (!q) return;
+    answerSubmitted = true;
+    const chosen = selectedAnswerIndex;
+    const correctIndex = Number(q.a);
+    const isCorrect = chosen === correctIndex;
+    const domain = q.skill || 'عام';
+
+    if (!Array.isArray(window.currentAnswerRows)) window.currentAnswerRows = [];
+    window.currentAnswerRows.push({
+      question_id: q.id,
+      selected_index: chosen,
+      is_correct: isCorrect
+    });
+
+    if (!window.quizDomainScores) window.quizDomainScores = {};
+    if (!window.quizDomainScores[domain]) window.quizDomainScores[domain] = {correct:0,total:0};
+    window.quizDomainScores[domain].total++;
+    if (isCorrect) {
+      currentScore = (Number(currentScore) || 0) + 1;
+      window.quizDomainScores[domain].correct++;
+    }
+
+    document.querySelectorAll('#questionArea .option').forEach((el, i) => {
+      el.disabled = true;
+      el.classList.remove('selected');
+      if (i === correctIndex) el.classList.add('correct');
+      if (i === chosen && !isCorrect) el.classList.add('wrong');
+    });
+
+    const submitButton = document.getElementById('quizSubmitAnswer');
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = 'تم إرسال الإجابة';
+    }
+    const feedback = document.getElementById('quizAnswerFeedback');
+    if (feedback) {
+      feedback.className = 'quiz-answer-feedback ' + (isCorrect ? 'good' : 'bad');
+      feedback.textContent = isCorrect
+        ? '✓ إجابة صحيحة!'
+        : 'الإجابة غير صحيحة. الإجابة الصحيحة: ' + String((q.o || [])[correctIndex] ?? '');
+    }
+    const hint = document.getElementById('quizHint');
+    if (hint) hint.textContent = `تم اعتماد إجابتك للسؤال ${currentIndex + 1} من ${currentQuiz.length}.`;
+
+    advanceTimer = setTimeout(function(){
+      currentIndex++;
+      selectedAnswerIndex = null;
+      answerSubmitted = false;
+      window.__bfSelectedAnswerIndex = null;
+      window.renderQuestion();
+    }, 1100);
+  };
+
+  // استبدال عبارة التوجيه القديمة دون المساس بآلية تحميل التدريب والتحقق من المحاولة.
+  const priorStartQuiz = window.startQuiz || startQuiz;
+  window.startQuiz = startQuiz = async function(subject){
+    selectedAnswerIndex = null;
+    answerSubmitted = false;
+    window.__bfSelectedAnswerIndex = null;
+    if (advanceTimer) { clearTimeout(advanceTimer); advanceTimer = null; }
+    await priorStartQuiz(subject);
+    const quizScreen = document.getElementById('quiz');
+    if (quizScreen && quizScreen.classList.contains('active')) {
+      const hint = document.getElementById('quizHint');
+      if (hint) hint.textContent = 'اختاري أحد البدائل، ثم اضغطي «إرسال الإجابة» لاعتمادها.';
+    }
   };
 })();
 </script>
